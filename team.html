@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf9f6">
+  <meta name="description" content="Pure Wash team dashboard for live orders.">
+  <title>Team orders — Pure Wash</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="team-page">
+  <div class="topline">
+    <p>Pure Wash · Team orders</p>
+    <a href="index.html">Open the shop <span aria-hidden="true">↗</span></a>
+  </div>
+  <header class="site-header">
+    <a class="wordmark" href="index.html" aria-label="Pure Wash home">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      Pure Wash<span class="wordmark-period">.</span>
+    </a>
+    <a class="header-checkout" href="checkout.html"><span aria-hidden="true">←</span> Checkout</a>
+  </header>
+
+  <main class="team-main">
+    <section id="login-panel" class="team-login" aria-labelledby="login-title">
+      <p class="eyebrow"><span class="eyebrow-rule"></span> Team access</p>
+      <h1 id="login-title">Welcome back<span class="wordmark-period">.</span></h1>
+      <p class="team-login-description">Sign in to view the latest Pure Wash orders.</p>
+      <form id="login-form" class="team-login-form">
+        <label for="user-id">User ID</label>
+        <input id="user-id" name="userId" type="text" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="button button-primary" type="submit">Log in <span aria-hidden="true">→</span></button>
+        <p id="login-error" class="team-error" role="alert" hidden>That User ID or password is incorrect. Please try again.</p>
+      </form>
+    </section>
+
+    <section id="team-dashboard" class="team-dashboard" aria-labelledby="team-title" hidden>
+      <div class="team-heading">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-rule"></span> Order desk</p>
+          <h1 id="team-title">Team orders<span class="wordmark-period">.</span></h1>
+          <p>Live orders from the Pure Wash Google Sheet.</p>
+        </div>
+        <div class="team-actions">
+          <button id="refresh-orders" class="button button-refresh" type="button">Refresh Orders <span aria-hidden="true">↻</span></button>
+          <button id="logout" class="button button-clear" type="button">Logout</button>
+        </div>
+      </div>
+
+      <p id="orders-status" class="orders-status" role="status" aria-live="polite"></p>
+      <div class="team-table-wrap">
+        <table class="team-table">
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              <th scope="col">Name</th>
+              <th scope="col">Phone</th>
+              <th scope="col">PIN</th>
+              <th scope="col">Address</th>
+              <th scope="col">Notes</th>
+              <th scope="col">Pack</th>
+              <th scope="col">Qty</th>
+              <th scope="col">Subtotal</th>
+              <th scope="col">Delivery</th>
+              <th scope="col">Coupon</th>
+              <th scope="col">Discount</th>
+              <th scope="col">Payment</th>
+              <th scope="col">Total</th>
+              <th scope="col">Status</th>
+              <th scope="col">Estimated arrival</th>
+              <th scope="col">Update</th>
+            </tr>
+          </thead>
+          <tbody id="orders-list"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <a class="wordmark footer-wordmark" href="index.html">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      Pure Wash<span class="wordmark-period">.</span>
+    </a>
+    <p>Order desk · Live team orders</p>
+    <a href="index.html#shop">Back to shop <span aria-hidden="true">↗</span></a>
+  </footer>
+
+  <script>
+    const TEAM_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbzC3H9Nqm0U10iyLNlPoiwnQH8aIIL_3zTkah_tq0vbrpFvFVVvmo902kxe58OgvtxvfA/exec";
+    const SESSION_KEY = "pureWashTeamLoggedIn";
+    const ORDER_STORAGE_KEY = "pureWashTeamOrders";
+    const ORDER_STATUSES = [
+      "Order Confirmed",
+      "Order Being Packaged",
+      "Out for Delivery",
+      "Order Arrived",
+      "Completed / Delivered"
+    ];
+    const loginPanel = document.getElementById("login-panel");
+    const teamDashboard = document.getElementById("team-dashboard");
+    const loginForm = document.getElementById("login-form");
+    const loginError = document.getElementById("login-error");
+    const ordersList = document.getElementById("orders-list");
+    const ordersStatus = document.getElementById("orders-status");
+    const refreshButton = document.getElementById("refresh-orders");
+    let orderCache = [];
+
+    function showDashboard() {
+      loginPanel.hidden = true;
+      teamDashboard.hidden = false;
+      loadOrders();
+    }
+
+    function displayValue(value) {
+      return value === undefined || value === null || value === "" ? "—" : String(value);
+    }
+
+    function getOrderValue(order, keys) {
+      for (const key of keys) {
+        if (order[key] !== undefined && order[key] !== null && order[key] !== "") {
+          return order[key];
+        }
+      }
+      const normalizedKeys = Object.keys(order).reduce(function (result, key) {
+        result[key.toLowerCase().replace(/[^a-z0-9]/g, "")] = key;
+        return result;
+      }, {});
+      for (const key of keys) {
+        const matchingKey = normalizedKeys[key.toLowerCase().replace(/[^a-z0-9]/g, "")];
+        if (matchingKey && order[matchingKey] !== undefined && order[matchingKey] !== null && order[matchingKey] !== "") {
+          return order[matchingKey];
+        }
+      }
+      return "";
+    }
+
+    function stableOrderId(order, index) {
+      const currentId = getOrderValue(order, ["orderId", "id"]);
+      if (currentId) return String(currentId);
+      const identity = [
+        getOrderValue(order, ["orderTime", "timestamp", "time", "date"]),
+        getOrderValue(order, ["phone", "mobile"]),
+        getOrderValue(order, ["pack", "product"]),
+        String(index)
+      ].join("|");
+      let hash = 0;
+      for (let i = 0; i < identity.length; i++) {
+        hash = ((hash << 5) - hash + identity.charCodeAt(i)) | 0;
+      }
+      return "legacy-" + Math.abs(hash);
+    }
+
+    function normalizeOrder(order, index) {
+      const normalized = Object.assign({}, order);
+      normalized.orderId = stableOrderId(order, index);
+      normalized.name = getOrderValue(order, ["name", "customerName", "customer name", "customer"]);
+      normalized.qty = getOrderValue(order, ["qty", "quantity"]);
+      normalized.delivery = getOrderValue(order, ["delivery", "deliveryFee", "delivery fee"]);
+      normalized.status = getOrderValue(order, ["status", "orderStatus"]) || ORDER_STATUSES[0];
+      normalized.eta = getOrderValue(order, ["eta", "estimatedArrival", "estimated arrival time"]);
+      return normalized;
+    }
+
+    function parseOrders(payload) {
+      let rows;
+      if (Array.isArray(payload)) {
+        rows = payload;
+      } else if (payload && Array.isArray(payload.orders)) {
+        rows = payload.orders;
+      } else if (payload && Array.isArray(payload.data)) {
+        rows = payload.data;
+      } else if (payload && Array.isArray(payload.values)) {
+        rows = payload.values;
+      } else {
+        throw new Error("The response did not contain an orders array.");
+      }
+      if (rows.length > 0 && Array.isArray(rows[0])) {
+        const headers = rows[0].map(String);
+        return rows.slice(1).map(function (row) {
+          return headers.reduce(function (order, header, index) {
+            order[header] = row[index];
+            return order;
+          }, {});
+        });
+      }
+      return rows;
+    }
+
+    function readLocalOrders() {
+      const saved = localStorage.getItem(ORDER_STORAGE_KEY);
+      const orders = saved ? JSON.parse(saved) : [];
+      if (!Array.isArray(orders)) throw new Error("Local order backup is not an orders list.");
+      return orders.map(normalizeOrder);
+    }
+
+    function mergeOrders(localOrders, remoteOrders) {
+      const merged = localOrders.slice();
+      remoteOrders.forEach(function (rawRemoteOrder, remoteIndex) {
+        const hasRemoteStatus = Boolean(getOrderValue(rawRemoteOrder, ["status", "orderStatus"]));
+        const hasRemoteEta = Boolean(getOrderValue(rawRemoteOrder, ["eta", "estimatedArrival", "estimated arrival time"]));
+        const remoteOrder = normalizeOrder(rawRemoteOrder, remoteIndex);
+        const index = merged.findIndex(function (localOrder) {
+          return localOrder.orderId === remoteOrder.orderId;
+        });
+        if (index < 0) {
+          merged.push(remoteOrder);
+          return;
+        }
+        const localOrder = merged[index];
+        merged[index] = Object.assign({}, localOrder, remoteOrder);
+        if (!hasRemoteStatus) merged[index].status = localOrder.status;
+        if (!hasRemoteEta) merged[index].eta = localOrder.eta;
+      });
+      return merged;
+    }
+
+    function formatTime(value) {
+      if (!value) return "—";
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+    }
+
+    function renderOrders(orders) {
+      ordersList.replaceChildren();
+      ordersStatus.classList.remove("is-loading");
+      if (orders.length === 0) {
+        ordersStatus.textContent = "No orders found in the Google Sheet or on this device.";
+        return;
+      }
+
+      const columns = [
+        ["Time", function (order) { return formatTime(order.orderTime || order.timestamp || order.time); }],
+        ["Name", function (order) { return displayValue(order.name); }],
+        ["Phone", function (order) { return displayValue(order.phone); }],
+        ["PIN", function (order) { return displayValue(order.pin); }],
+        ["Address", function (order) { return displayValue(order.address); }],
+        ["Notes", function (order) { return displayValue(order.notes); }],
+        ["Pack", function (order) { return displayValue(order.pack); }],
+        ["Qty", function (order) { return displayValue(order.qty); }],
+        ["Subtotal", function (order) { return displayValue(order.subtotal); }],
+        ["Delivery", function (order) { return displayValue(order.delivery); }],
+        ["Coupon", function (order) { return displayValue(order.couponCode); }],
+        ["Discount", function (order) { return order.discount ? "₹" + order.discount : "—"; }],
+        ["Payment", function (order) { return displayValue(order.paymentMethod); }],
+        ["Total", function (order) { return order.total === undefined ? "—" : "₹" + Number(order.total).toLocaleString("en-IN"); }]
+      ];
+
+      orders.slice().reverse().forEach(function (order) {
+        const row = document.createElement("tr");
+        columns.forEach(function (column) {
+          const cell = document.createElement("td");
+          cell.dataset.label = column[0];
+          cell.textContent = column[1](order);
+          row.appendChild(cell);
+        });
+
+        const statusCell = document.createElement("td");
+        statusCell.dataset.label = "Status";
+        const statusSelect = document.createElement("select");
+        statusSelect.className = "team-order-status";
+        statusSelect.setAttribute("aria-label", "Order status for " + order.name);
+        ORDER_STATUSES.forEach(function (status) {
+          const option = document.createElement("option");
+          option.value = status;
+          option.textContent = status;
+          option.selected = status === order.status;
+          statusSelect.appendChild(option);
+        });
+        statusCell.appendChild(statusSelect);
+        row.appendChild(statusCell);
+
+        const etaCell = document.createElement("td");
+        etaCell.dataset.label = "Estimated arrival";
+        const etaInput = document.createElement("input");
+        etaInput.className = "team-order-eta";
+        etaInput.type = "datetime-local";
+        etaInput.setAttribute("aria-label", "Estimated arrival for " + order.name);
+        if (order.eta) {
+          const etaDate = new Date(order.eta);
+          if (!Number.isNaN(etaDate.getTime())) {
+            etaInput.value = new Date(etaDate.getTime() - etaDate.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+          }
+        }
+        etaCell.appendChild(etaInput);
+        row.appendChild(etaCell);
+
+        const saveCell = document.createElement("td");
+        saveCell.dataset.label = "Update";
+        const saveButton = document.createElement("button");
+        saveButton.className = "button button-order-save";
+        saveButton.type = "button";
+        saveButton.textContent = "Save";
+        saveButton.addEventListener("click", function () {
+          saveOrderUpdate(order.orderId, statusSelect.value, etaInput.value, saveButton);
+        });
+        saveCell.appendChild(saveButton);
+        row.appendChild(saveCell);
+
+        ordersList.appendChild(row);
+      });
+
+      const displayedCount = ordersList.rows.length;
+      ordersStatus.textContent = displayedCount + (displayedCount === 1 ? " order loaded." : " orders loaded.");
+    }
+
+    async function saveOrderUpdate(orderId, status, eta, button) {
+      const order = orderCache.find(function (item) { return item.orderId === orderId; });
+      if (!order) {
+        ordersStatus.textContent = "That order is no longer in the list. Refresh and try again.";
+        return;
+      }
+      order.status = status;
+      order.eta = eta ? new Date(eta).toISOString() : "";
+      try {
+        localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(orderCache));
+      } catch (error) {
+        ordersStatus.textContent = "Could not save this update locally: " + error.message;
+        return;
+      }
+
+      button.disabled = true;
+      ordersStatus.textContent = "Order update saved on this device. Sending team sync request…";
+      try {
+        await fetch(TEAM_WEBHOOK_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
+          body: JSON.stringify({
+            action: "update_order",
+            orderId: orderId,
+            status: status,
+            eta: order.eta,
+            updatedAt: new Date().toISOString()
+          }),
+          keepalive: true
+        });
+        ordersStatus.textContent = "Update saved locally and sent to the team endpoint. Refresh to check shared data.";
+      } catch (error) {
+        ordersStatus.textContent = "Update saved locally, but the team endpoint could not be reached.";
+        console.error("Pure Wash order update webhook failed:", error);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function loadOrders() {
+      refreshButton.disabled = true;
+      ordersStatus.classList.add("is-loading");
+      let localOrders = [];
+      try {
+        localOrders = readLocalOrders();
+        orderCache = localOrders;
+        renderOrders(orderCache);
+        ordersStatus.textContent = "Showing device backup while checking the Google Sheet…";
+      } catch (error) {
+        ordersStatus.textContent = "Could not read the local order backup. " + error.message;
+      }
+      ordersStatus.classList.add("is-loading");
+      try {
+        const response = await fetch(TEAM_WEBHOOK_URL, { cache: "no-store" });
+        if (!response.ok) {
+          throw new Error("The orders endpoint returned HTTP " + response.status + ".");
+        }
+        const payload = await response.json();
+        orderCache = mergeOrders(localOrders, parseOrders(payload).filter(function (order) {
+          return order && typeof order === "object" && !Array.isArray(order);
+        }));
+        try {
+          localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(orderCache));
+        } catch (error) {
+          console.error("Could not update local order backup:", error);
+        }
+        renderOrders(orderCache);
+      } catch (error) {
+        ordersStatus.classList.remove("is-loading");
+        ordersStatus.textContent = localOrders.length
+          ? "Showing device backup. Google Sheet sync unavailable: " + error.message
+          : "Could not load Google Sheet orders: " + error.message;
+        console.error("Pure Wash orders request failed:", error);
+      } finally {
+        refreshButton.disabled = false;
+      }
+    }
+
+    loginForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      const userId = loginForm.elements.userId.value;
+      const password = loginForm.elements.password.value;
+      if (userId !== "admin@123" || password !== "admin@123") {
+        loginError.hidden = false;
+        return;
+      }
+      sessionStorage.setItem(SESSION_KEY, "true");
+      loginError.hidden = true;
+      showDashboard();
+    });
+
+    refreshButton.addEventListener("click", loadOrders);
+    document.getElementById("logout").addEventListener("click", function () {
+      sessionStorage.removeItem(SESSION_KEY);
+      teamDashboard.hidden = true;
+      loginPanel.hidden = false;
+      loginForm.reset();
+      ordersList.replaceChildren();
+      ordersStatus.classList.remove("is-loading");
+      ordersStatus.textContent = "";
+    });
+
+    if (sessionStorage.getItem(SESSION_KEY) === "true") {
+      showDashboard();
+    }
+  </script>
+</body>
+</html>
