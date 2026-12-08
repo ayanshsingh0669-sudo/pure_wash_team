@@ -161,7 +161,7 @@ button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
   background: #f0eee8;
 }
 
-.hero-logo { width: min(82%, 365px); height: auto; max-height: 94%; object-fit: contain; }
+.hero-logo { width: min(90%, 400px); height: auto; max-height: 94%; object-fit: contain; }
 .hero-index { position: absolute; bottom: 19px; left: 7.5%; color: #92949a; font-size: 8px; letter-spacing: .14em; }
 .hero-index span { color: var(--blue); }
 
@@ -422,7 +422,7 @@ button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
   .hero-description { max-width: 350px; font-size: 13px; }
   .hero-note { margin-top: 21px; }
   .hero-art { min-height: 300px; margin: 0 0 42px; }
-  .hero-logo { width: min(88%, 300px); max-height: 280px; }
+  .hero-logo { width: min(92%, 330px); max-height: 280px; }
   .hero-index { left: 5%; bottom: 15px; }
   .shop-section { padding: 59px 5% 56px; }
   .customer-orders { padding: 50px 5% 55px; }
